@@ -1,0 +1,11 @@
+# Keep the build context small and deterministic. The service image needs only
+# go.mod, go.sum and the .go sources; everything else is noise that would
+# invalidate layer caches on unrelated edits.
+.git
+scripts/
+db/
+config/
+*.md
+Makefile
+docker-compose.yml
+nginx.conf

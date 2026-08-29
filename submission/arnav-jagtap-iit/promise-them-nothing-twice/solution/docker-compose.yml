@@ -1,0 +1,134 @@
+# RelayAPI — M1 topology.
+#
+# Postgres + three identical app nodes + round-robin load balancer.
+# No rate limiting yet; this file exists to prove the shape of the deployment
+# before any enforcement logic depends on it.
+#
+# The `version:` key is intentionally omitted — it is obsolete in Compose v2
+# and emits a warning on modern Docker.
+
+name: relayapi
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: relay
+      POSTGRES_DB: relayapi
+    # Schema is applied on first start of an empty data directory. `make down`
+    # removes the volume, so a fresh `make up` always re-applies it.
+    volumes:
+      - ./db:/docker-entrypoint-initdb.d:ro
+    ports:
+      # Exposed so a reviewer can psql in directly when debugging. Not required
+      # by the app, which reaches Postgres over the compose network.
+      - "5432:5432"
+    healthcheck:
+      # -U and -d are both required: pg_isready without them can report ready
+      # against the wrong database during init.
+      test: ["CMD-SHELL", "pg_isready -U relay -d relayapi"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  app1: &app
+    build:
+      context: ./service
+    # Explicit tag so app2/app3 reuse this exact image rather than triggering
+    # three separate builds of the same context.
+    image: relayapi-service:m1
+    environment:
+      NODE_ID: app1
+      PORT: "8080"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: relay
+      PGPASSWORD: relay
+      PGDATABASE: relayapi
+      CONFIG_PATH: /etc/relayapi/customers.json
+      # Production value. Boundary tests run the SAME code path with a shorter
+      # window by exporting WINDOW_SECONDS before `docker compose up`; nothing
+      # about the limiter changes, only the configured interval.
+      WINDOW_SECONDS: "${WINDOW_SECONDS:-60}"
+      # Prototype only: lets the verification scripts reset limiter state over
+      # HTTP instead of holding database credentials. Off by default in code.
+      ALLOW_ADMIN_RESET: "true"
+    # All three nodes mount the SAME config file read-only. Identical limits
+    # across nodes is therefore structural, not something we hope holds.
+    volumes:
+      - ./config/customers.json:/etc/relayapi/customers.json:ro
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+      start_period: 2s
+
+  # app2 and app3 are byte-identical to app1 apart from NODE_ID and the host
+  # port they publish. The YAML anchor makes that identity structural rather
+  # than something a reader has to diff by eye.
+  app2:
+    <<: *app
+    environment:
+      NODE_ID: app2
+      PORT: "8080"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: relay
+      PGPASSWORD: relay
+      PGDATABASE: relayapi
+      CONFIG_PATH: /etc/relayapi/customers.json
+      # Production value. Boundary tests run the SAME code path with a shorter
+      # window by exporting WINDOW_SECONDS before `docker compose up`; nothing
+      # about the limiter changes, only the configured interval.
+      WINDOW_SECONDS: "${WINDOW_SECONDS:-60}"
+      # Prototype only: lets the verification scripts reset limiter state over
+      # HTTP instead of holding database credentials. Off by default in code.
+      ALLOW_ADMIN_RESET: "true"
+    ports:
+      - "8082:8080"
+
+  app3:
+    <<: *app
+    environment:
+      NODE_ID: app3
+      PORT: "8080"
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: relay
+      PGPASSWORD: relay
+      PGDATABASE: relayapi
+      CONFIG_PATH: /etc/relayapi/customers.json
+      # Production value. Boundary tests run the SAME code path with a shorter
+      # window by exporting WINDOW_SECONDS before `docker compose up`; nothing
+      # about the limiter changes, only the configured interval.
+      WINDOW_SECONDS: "${WINDOW_SECONDS:-60}"
+      # Prototype only: lets the verification scripts reset limiter state over
+      # HTTP instead of holding database credentials. Off by default in code.
+      ALLOW_ADMIN_RESET: "true"
+    ports:
+      - "8083:8080"
+
+  lb:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      # Waiting for health, not just start, means the first request through the
+      # LB cannot hit a node that is still booting. Without this the very first
+      # verification run can show a spurious 502.
+      app1:
+        condition: service_healthy
+      app2:
+        condition: service_healthy
+      app3:
+        condition: service_healthy

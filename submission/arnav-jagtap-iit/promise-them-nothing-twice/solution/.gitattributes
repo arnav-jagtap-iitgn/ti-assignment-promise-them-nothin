@@ -1,0 +1,7 @@
+# Shell scripts must keep LF endings. Checked out with CRLF on Windows, bash
+# fails with "$'\r': command not found".
+*.sh text eol=lf
+
+# go.sum and go.mod are checksum-sensitive; keep them stable across platforms.
+go.mod text eol=lf
+go.sum text eol=lf

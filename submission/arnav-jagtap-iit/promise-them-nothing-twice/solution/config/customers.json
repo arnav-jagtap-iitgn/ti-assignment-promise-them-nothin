@@ -1,0 +1,77 @@
+{
+  "_about": [
+    "RelayAPI customer configuration.",
+    "",
+    "One counting method applies to every customer. The only thing that varies",
+    "per customer is the configured limit. There is no customer-specific code",
+    "path anywhere in the service, which is why two different customers below",
+    "carry overrides with different numbers and different windows.",
+    "",
+    "contracted_limit  - the commercial number, as written in the contract.",
+    "override          - a time-bounded, audited exception. Optional.",
+    "",
+    "Override fields:",
+    "  effective_limit   - the limit actually enforced while the override holds.",
+    "  illustrative      - true means this number is a placeholder for the",
+    "                      prototype and has NOT been agreed commercially.",
+    "  active_window_utc - UTC time-of-day range, half-open [start, end).",
+    "                      Non-wrapping only; start must be before end.",
+    "  expires_at        - RFC3339. Enforced by the service, not by a calendar",
+    "                      reminder. Once reached, the contracted limit returns.",
+    "  reason            - why the exception exists.",
+    "  approved_by       - who authorised it. PENDING_COMMERCIAL_APPROVAL means",
+    "                      nobody has, and the service warns loudly at startup."
+  ],
+
+  "customers": [
+    {
+      "customer_id": "acme-corp",
+      "tier": "growth",
+      "contracted_limit": 300
+    },
+    {
+      "customer_id": "globex",
+      "tier": "growth",
+      "contracted_limit": 300
+    },
+    {
+      "customer_id": "northwind-demo",
+      "tier": "enterprise",
+      "contracted_limit": 300,
+      "override": {
+        "effective_limit": 1200,
+        "illustrative": true,
+        "active_window_utc": { "start": "02:00", "end": "04:00" },
+        "expires_at": "2027-03-01T00:00:00Z",
+        "reason": "Nightly batch exceeds contracted RPM. Placeholder limit for the prototype only: the production value requires (a) commercial approval of the contract-vs-enforced gap and (b) a capacity test proving three nodes can actually serve it. Engineering has not set this number and must not.",
+        "approved_by": "PENDING_COMMERCIAL_APPROVAL"
+      }
+    },
+    {
+      "customer_id": "hooli",
+      "tier": "growth",
+      "contracted_limit": 300,
+      "override": {
+        "effective_limit": 900,
+        "illustrative": true,
+        "active_window_utc": { "start": "01:00", "end": "05:00" },
+        "expires_at": "2026-04-25T00:00:00Z",
+        "reason": "A commercial exception that has LAPSED. Present in the shipped config on purpose: it demonstrates, with no query parameters and against real current time, that expiry is enforced by the service rather than by a calendar reminder. The contracted limit applies to this customer regardless of the time of day.",
+        "approved_by": "PENDING_COMMERCIAL_APPROVAL"
+      }
+    },
+    {
+      "customer_id": "initech",
+      "tier": "growth",
+      "contracted_limit": 300,
+      "override": {
+        "effective_limit": 600,
+        "illustrative": true,
+        "active_window_utc": { "start": "09:00", "end": "11:00" },
+        "expires_at": "2027-03-01T00:00:00Z",
+        "reason": "Second customer with an override, deliberately using a different limit and a different window. Exists to demonstrate that overrides are configuration, not a special case for one account.",
+        "approved_by": "PENDING_COMMERCIAL_APPROVAL"
+      }
+    }
+  ]
+}
