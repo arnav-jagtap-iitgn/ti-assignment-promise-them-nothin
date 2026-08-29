@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand"
 	"net/http"
 	"os"
 	"sort"
@@ -503,9 +502,54 @@ func skewedPlan(n int, ts []target, weights []int) []target {
 	}
 	out = out[:n]
 
-	r := rand.New(rand.NewSource(42))
-	r.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+	deterministicShuffle(out, skewSeed)
 	return out
+}
+
+// skewSeed fixes the routing plan. Changing it changes which node each request
+// is sent to, so it stays constant: two runs of the harness must exercise the
+// same plan or the skew scenario is no longer reproducible.
+const skewSeed uint64 = 42
+
+// deterministicShuffle performs a Fisher-Yates shuffle driven by the local
+// generator below.
+//
+// This is ORDERING FOR A TEST PLAN, not randomness with any security meaning,
+// and it must be reproducible run to run. crypto/rand would be both wrong for
+// the purpose and non-deterministic, so the generator is implemented here
+// rather than pulled from a package.
+func deterministicShuffle(out []target, seed uint64) {
+	rng := newSplitMix64(seed)
+	for i := len(out) - 1; i > 0; i-- {
+		j := rng.intn(i + 1)
+		out[i], out[j] = out[j], out[i]
+	}
+}
+
+// splitMix64 is a small, well-known deterministic generator: one 64-bit state,
+// one addition and three mixing steps per value. It carries no external
+// dependency and produces identical output on every platform and every run,
+// which is the only property this harness needs from it.
+type splitMix64 struct{ state uint64 }
+
+func newSplitMix64(seed uint64) *splitMix64 { return &splitMix64{state: seed} }
+
+func (g *splitMix64) next() uint64 {
+	g.state += 0x9E3779B97F4A7C15
+	z := g.state
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+	return z ^ (z >> 31)
+}
+
+// intn returns a value in [0, n). The modulo introduces a negligible bias that
+// is irrelevant for shuffling a request plan; it is not used for anything where
+// distribution uniformity carries meaning.
+func (g *splitMix64) intn(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return int(g.next() % uint64(n))
 }
 
 // runConcurrent fires every request in the plan from its own goroutine, all

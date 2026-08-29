@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -234,7 +232,7 @@ func scenarioDistributionIndependence(limit int, window time.Duration) *scenario
 // nodes: an aggressor flooding at 4x its limit, and a victim offering exactly
 // its budget.
 //
-// WHAT ISOLATION ACTUALLY MEANS HERE
+// # WHAT ISOLATION ACTUALLY MEANS HERE
 //
 // The property is that the aggressor cannot consume the victim's quota. The
 // limiter's only way to take quota from the victim is to REFUSE its requests,
@@ -405,9 +403,6 @@ func scenarioNodeKill(limit int, window time.Duration) *scenario {
 		proves: "Losing a node mid-run causes redistribution, not over-admission. The trailing-window budget still holds across the loss.",
 	}
 
-	killCmd := envOr("KILL_CMD", "docker compose stop app2")
-	startCmd := envOr("RESTART_CMD", "docker compose start app2")
-
 	if err := resetState(); err != nil {
 		fatalf("%v", err)
 	}
@@ -420,12 +415,14 @@ func scenarioNodeKill(limit int, window time.Duration) *scenario {
 	beforeKill := len(phase1.seenNodes)
 
 	killedAt := time.Now()
-	if out, err := runShell(killCmd); err != nil {
-		s.assertf("kill command succeeded", false, "%s: %v (%s)", killCmd, err, out)
+	if out, err := runCompose(composeStop, serviceApp2); err != nil {
+		s.assertf("kill command succeeded", false, "%s: %v (%s)",
+			describeCompose(composeStop, serviceApp2), err, out)
 		return s
 	}
 	stopTook := time.Since(killedAt)
-	s.extra = append(s.extra, fmt.Sprintf("killed app2 via: %s  (took %s)", killCmd, stopTook.Round(time.Millisecond)))
+	s.extra = append(s.extra, fmt.Sprintf("killed app2 via: %s  (took %s)",
+		describeCompose(composeStop, serviceApp2), stopTook.Round(time.Millisecond)))
 	time.Sleep(2 * time.Second) // let nginx notice on its next attempt
 
 	// Phase 2: offer well past the remaining budget through the LB.
@@ -509,23 +506,14 @@ func scenarioNodeKill(limit int, window time.Duration) *scenario {
 				"Counted separately; neither an admission nor a quota rejection.", phase2.transport))
 	}
 
-	if out, err := runShell(startCmd); err != nil {
-		s.extra = append(s.extra, fmt.Sprintf("WARNING: could not restart app2 (%s): %v (%s)", startCmd, err, out))
+	if out, err := runCompose(composeStart, serviceApp2); err != nil {
+		s.extra = append(s.extra, fmt.Sprintf("WARNING: could not restart app2 (%s): %v (%s)",
+			describeCompose(composeStart, serviceApp2), err, out))
 	} else {
-		s.extra = append(s.extra, "restarted app2 via: "+startCmd)
+		s.extra = append(s.extra, "restarted app2 via: "+describeCompose(composeStart, serviceApp2))
 		waitHealthy(node2, 30*time.Second)
 	}
 	return s
-}
-
-func runShell(cmd string) (string, error) {
-	parts := strings.Fields(cmd)
-	if len(parts) == 0 {
-		return "", fmt.Errorf("empty command")
-	}
-	c := exec.Command(parts[0], parts[1:]...)
-	out, err := c.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
 }
 
 func waitHealthy(t target, within time.Duration) {
@@ -540,11 +528,4 @@ func waitHealthy(t target, within time.Duration) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-}
-
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }

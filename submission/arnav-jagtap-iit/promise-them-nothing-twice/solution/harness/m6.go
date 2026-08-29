@@ -28,7 +28,7 @@ func dbClockOffset(probeCustomer string) (time.Duration, time.Time, error) {
 
 // scenarioWindowBoundary distinguishes a sliding window from a fixed window.
 //
-// WHY A BOUNDARY IS NEEDED AT ALL
+// # WHY A BOUNDARY IS NEEDED AT ALL
 //
 // A sliding window has no boundaries; a fixed window resets at clock-aligned
 // multiples of W. Both implementations reject a second burst that arrives soon
@@ -457,9 +457,6 @@ func scenarioFailClosed(limit int, window time.Duration) *scenario {
 		proves: "With the shared store unavailable, requests are refused with 503 (not 429) and never falsely admitted; service recovers when the store returns.",
 	}
 
-	stopCmd := envOr("PG_STOP_CMD", "docker compose stop postgres")
-	startCmd := envOr("PG_START_CMD", "docker compose start postgres")
-
 	if err := resetState(); err != nil {
 		fatalf("%v", err)
 	}
@@ -468,11 +465,12 @@ func scenarioFailClosed(limit int, window time.Duration) *scenario {
 	s.assertf("baseline: traffic is being admitted before the outage",
 		before.admitted == 20, "admitted %d of 20", before.admitted)
 
-	if out, err := runShell(stopCmd); err != nil {
-		s.assertf("stop the state store", false, "%s: %v (%s)", stopCmd, err, out)
+	if out, err := runCompose(composeStop, servicePostgres); err != nil {
+		s.assertf("stop the state store", false, "%s: %v (%s)",
+			describeCompose(composeStop, servicePostgres), err, out)
 		return s
 	}
-	s.extra = append(s.extra, "stopped postgres via: "+stopCmd)
+	s.extra = append(s.extra, "stopped postgres via: "+describeCompose(composeStop, servicePostgres))
 	time.Sleep(2 * time.Second)
 
 	during := runPaced(evenPlan(30, []target{lb}), "acme-corp", 5)
@@ -499,11 +497,12 @@ func scenarioFailClosed(limit int, window time.Duration) *scenario {
 			ok && ra >= 1 && ra <= 30, "Retry-After present=%v value=%ds", ok, ra)
 	}
 
-	if out, err := runShell(startCmd); err != nil {
-		s.extra = append(s.extra, fmt.Sprintf("WARNING: could not restart postgres (%s): %v (%s)", startCmd, err, out))
+	if out, err := runCompose(composeStart, servicePostgres); err != nil {
+		s.extra = append(s.extra, fmt.Sprintf("WARNING: could not restart postgres (%s): %v (%s)",
+			describeCompose(composeStart, servicePostgres), err, out))
 		return s
 	}
-	s.extra = append(s.extra, "restarted postgres via: "+startCmd)
+	s.extra = append(s.extra, "restarted postgres via: "+describeCompose(composeStart, servicePostgres))
 
 	// Wait for recovery. database/sql reopens pooled connections on its own.
 	deadline := time.Now().Add(60 * time.Second)
